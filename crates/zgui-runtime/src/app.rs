@@ -1560,7 +1560,14 @@ impl Runtime {
                         window.request_frame();
                     }
                 }
-                self.flush_without_windows();
+                // A frame is what ordinarily flushes, but a window that
+                // cannot be painted — hidden in a tray, or never shown —
+                // is never handed one, so work posted or woken here would
+                // wait for the paint that shows it again. A wake is a turn
+                // of this thread between frames: the flush it asks for can
+                // run here, and the frame that follows, if any, restyles
+                // what it settled.
+                self.scope.with(zgui_reactive::flush);
             }
             // The desktop-wide route, which a backend that has no per-surface notification uses.
             // The preference is *read* here and pushed into every window, because a frame alone
