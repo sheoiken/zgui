@@ -179,19 +179,25 @@ impl DecodedVariant {
     ///
     /// Copies of one picture therefore stay in step, whenever each of them appeared.
     fn frame_at(&self, now: Duration) -> Option<(usize, Duration)> {
-        let length: Duration = self.frames.iter().map(|frame| frame.delay).sum();
-        if length.is_zero() {
-            return None;
-        }
-        let mut into = Duration::from_nanos((now.as_nanos() % length.as_nanos()) as u64);
-        for (index, frame) in self.frames.iter().enumerate() {
-            match frame.delay.checked_sub(into) {
-                Some(left) if !left.is_zero() => return Some((index, left)),
-                _ => into = into.saturating_sub(frame.delay),
-            }
-        }
-        None
+        frame_at(&self.frames, now)
     }
+}
+
+/// The frame of `frames` showing at `now`, and how long it goes on showing.
+/// `None` for a still.
+pub(crate) fn frame_at(frames: &[zgui_image::Frame], now: Duration) -> Option<(usize, Duration)> {
+    let length: Duration = frames.iter().map(|frame| frame.delay).sum();
+    if length.is_zero() {
+        return None;
+    }
+    let mut into = Duration::from_nanos((now.as_nanos() % length.as_nanos()) as u64);
+    for (index, frame) in frames.iter().enumerate() {
+        match frame.delay.checked_sub(into) {
+            Some(left) if !left.is_zero() => return Some((index, left)),
+            _ => into = into.saturating_sub(frame.delay),
+        }
+    }
+    None
 }
 
 /// The atlas handle of frame `index` of the variant under `handle`.

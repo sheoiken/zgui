@@ -48,6 +48,26 @@ impl GradientKind {
     }
 }
 
+/// Decoded pixels a paint samples without an atlas tile: premultiplied sRGB
+/// RGBA, tightly packed. Two are the same bitmap when their ids match.
+#[derive(Clone, Debug)]
+pub struct Bitmap {
+    /// The texels.
+    pub texels: std::sync::Arc<Vec<u8>>,
+    /// The width in texels.
+    pub width: u32,
+    /// The height in texels.
+    pub height: u32,
+    /// Names these texels for as long as the process runs.
+    pub id: u64,
+}
+
+impl PartialEq for Bitmap {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
 /// One paint source: everything CSS can fill or stroke a shape with.
 ///
 /// Gradients keep their stops and their interpolation space rather than being flattened to two
@@ -80,6 +100,14 @@ pub enum Paint {
         /// Whether copies repeat outside `destination`.
         repeating: bool,
     },
+    /// A picture stretched over `destination`. Only the path rasteriser reads
+    /// it, which is what lets glyphs be filled with a picture.
+    Bitmap {
+        /// The picture.
+        bitmap: Bitmap,
+        /// The rectangle it covers.
+        destination: Rect<DevicePx, Device>,
+    },
     /// One colour per side of a border: top, right, bottom and left.
     ///
     /// Only a border stroke uses it. The sides meet on the diagonals through the corners, as CSS
@@ -93,7 +121,7 @@ impl Paint {
         match self {
             Self::Solid(_) => 0,
             Self::Gradient { .. } => 1,
-            Self::Image { .. } => 2,
+            Self::Image { .. } | Self::Bitmap { .. } => 2,
             Self::Sides(_) => 3,
         }
     }
@@ -143,7 +171,7 @@ impl Paint {
         match self {
             Self::Solid(color) => Some(*color),
             Self::Gradient { stops, .. } => mean_of(stops),
-            Self::Image { .. } => None,
+            Self::Image { .. } | Self::Bitmap { .. } => None,
             // The first visible side, which a single-colour stroke used before sides existed.
             Self::Sides(colors) => colors
                 .iter()
@@ -257,6 +285,18 @@ impl Content for Paint {
                 .u32(transform.index())
                 .u32(u32::from(transform.generation().get()))
                 .u32(u32::from(*repeating))
+                .finish(),
+            Self::Bitmap {
+                bitmap,
+                destination,
+            } => hash
+                .u64(bitmap.id)
+                .f32s(&[
+                    destination.origin.x.0,
+                    destination.origin.y.0,
+                    destination.size.width.0,
+                    destination.size.height.0,
+                ])
                 .finish(),
             Self::Sides(colors) => colors
                 .iter()

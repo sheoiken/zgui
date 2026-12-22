@@ -19,6 +19,7 @@
 //! the coverage *is* the blend factor, which is meaningless against a destination that is not
 //! opaque — so a run landing inside a group's own target is demoted whatever the device can do.
 
+use crate::walk::fill::TextFill;
 use std::sync::Arc;
 
 use zgui_color::Color;
@@ -425,7 +426,7 @@ enum RunBrush {
 #[derive(Clone, Copy, Default)]
 pub struct Inherited<'a> {
     /// The ramp painting the glyphs, if a box above them asked for one.
-    pub text_fill: Option<&'a crate::lower::background::GradientSpec>,
+    pub text_fill: Option<&'a TextFill>,
     /// The decorations drawn across the line, outermost first.
     pub decorations: &'a [DecorationStyle],
     /// The parts of nested inline boxes on the line, in tree order, whose own decorations are
@@ -460,7 +461,11 @@ pub fn emit(
     // measured across the line box, and resolving it again per shadow would intern the same ramp
     // several times a frame.
     let brush = match text_fill {
-        Some(spec) => {
+        Some(TextFill::Picture(bitmap)) => RunBrush::Painted(scene.paints.add(Paint::Bitmap {
+            bitmap: bitmap.clone(),
+            destination: placement.line,
+        })),
+        Some(TextFill::Ramp(spec)) => {
             match crate::emit::vector::gradient_for_vector(
                 scene,
                 spec,
@@ -509,6 +514,27 @@ pub fn emit(
                     brush: RunBrush::Solid,
                     offset,
                     force_mono: true,
+                },
+            );
+        }
+        // A picture is often mostly clear (a glint passing over a name), so
+        // the text is drawn in its colour beneath it.
+        if matches!(text_fill, Some(TextFill::Picture(_))) {
+            pushed += runs(
+                scene,
+                glyphs,
+                Where {
+                    paragraph,
+                    line,
+                    pass: pass + 1,
+                },
+                placement,
+                surface,
+                Painting {
+                    tint: style.color,
+                    brush: RunBrush::Solid,
+                    offset: Size::new(DevicePx(0.0), DevicePx(0.0)),
+                    force_mono: false,
                 },
             );
         }
@@ -1112,6 +1138,7 @@ fn lines(scene: &mut Scene, style: &DecorationStyle, placement: TextPlacement) -
 
 #[cfg(test)]
 mod tests {
+    use crate::walk::fill::TextFill;
     use zgui_css::StyleDraft;
     use zgui_scene::prim::decoration::DecorationStyle as SceneDecorationStyle;
 
@@ -1533,7 +1560,7 @@ mod tests {
         let scene = emit_outline(
             curve(),
             super::Inherited {
-                text_fill: Some(&ramp),
+                text_fill: Some(&TextFill::Ramp(ramp.clone())),
                 decorations: &[],
                 inline: &[],
             },

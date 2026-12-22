@@ -23,7 +23,9 @@ pub mod order;
 pub mod replay;
 pub mod stacking;
 
+use crate::walk::fill::TextFill;
 use std::borrow::Cow;
+use zgui_dom::host::ReplacedId;
 
 use zgui_atlas::AtlasKey;
 use zgui_bits::DamageSet;
@@ -743,7 +745,7 @@ impl Pass<'_, '_> {
         fragment: &Fragment,
         style: &'e crate::lower::PaintStyle,
         decorations: &'e [crate::emit::text::DecorationStyle],
-        text_fill: Option<&'e crate::lower::background::GradientSpec>,
+        text_fill: Option<&'e TextFill>,
         inline: &'e [crate::emit::inline::InlinePaint],
     ) -> Emission<'e>
     where
@@ -1352,7 +1354,12 @@ impl stacking::Visitor for Pass<'_, '_> {
         self.decorations.enter(&node.style, &style.decoration);
         // The same propagation, for the same reason: the ramp that paints a heading's letters is
         // declared on the heading and the line boxes belong to an anonymous box under it.
-        self.text_fills.enter(&node.style, style.text_fill.as_ref());
+        let fill = node
+            .source
+            .and_then(|source| self.input.replaced.text_image(ReplacedId::new(source)))
+            .map(TextFill::Picture)
+            .or_else(|| style.text_fill.clone().map(TextFill::Ramp));
+        self.text_fills.enter(&node.style, fill);
 
         // Overlay bars lie over the content, so they are drawn in `leave`, after the descendants.
         let overlay = store.overlay_bars(key);

@@ -216,6 +216,8 @@ pub struct Window {
     /// How long after the start of the last frame an animated picture on screen changes. Set by
     /// the play stage and turned into `play_due` when the frame paces its animations.
     play_after: Option<std::time::Duration>,
+    /// The pictures filling text.
+    text_images: crate::text_images::TextImages,
     /// The moment an animated picture on screen next changes.
     play_due: Option<Instant>,
     /// The display list.
@@ -665,11 +667,17 @@ impl Window {
             (atlas_limits.max_texture_size - 2).max(1) as u32,
         );
         let sources = images.source_queue();
+        let text_images = crate::text_images::TextImages::new();
+        let fills = text_images.source_queue();
         let secure_changes: Rc<RefCell<Vec<zgui_dom::NodeKey>>> = Rc::default();
         let secure_heard = Rc::clone(&secure_changes);
         dom.watch_attributes_of(zgui_interned::ElementName::new("field"));
+        dom.watch_attributes_of(zgui_interned::ElementName::new("text"));
         dom.set_attribute_hook(Rc::new(move |node, name, value| match name.as_str() {
             "src" => sources.borrow_mut().push((node, value.map(str::to_owned))),
+            crate::text_images::ATTRIBUTE => {
+                fills.borrow_mut().push((node, value.map(str::to_owned)));
+            }
             crate::editing::SECURE => secure_heard.borrow_mut().push(node),
             _ => {}
         }));
@@ -776,6 +784,7 @@ impl Window {
             hold_after: None,
             hold_due: None,
             play_after: None,
+            text_images,
             play_due: None,
             scene: Scene::new(),
             painter: Painter::new(),

@@ -558,6 +558,7 @@ impl Window {
 
         // After layout, which decides what is on screen, and before the paint that shows it.
         mark("f.play");
+        self.text_images.settle();
         self.play_images(timestamp);
 
         self.binding.before_paint(timestamp);
@@ -1920,6 +1921,10 @@ impl Window {
             // attachment and its intrinsic claim with it, and a source nothing shows any more is
             // only a cache entry, which the budget — not this — decides the fate of.
             self.images.retain(
+                |node| document.store().index_of(node).is_some(),
+                &mut self.content,
+            );
+            self.text_images.retain(
                 |node| document.store().index_of(node).is_some(),
                 &mut self.content,
             );

@@ -21,6 +21,7 @@ impl Window {
         );
         let Self {
             images,
+            text_images,
             content,
             layout,
             scene,
@@ -47,6 +48,12 @@ impl Window {
                 })
         };
         let mut changed = Vec::new();
+        let filled = text_images.play(
+            at.since_origin(),
+            content,
+            |node| shown(node).next().is_some(),
+            &mut changed,
+        );
         let next = images.play(
             at.since_origin(),
             content,
@@ -58,6 +65,10 @@ impl Window {
         for rect in rects {
             self.damage.absorb(pixels(rect));
         }
-        self.play_after = next.map(|after| after + PLAY_SLACK);
+        self.play_after = next
+            .into_iter()
+            .chain(filled)
+            .min()
+            .map(|after| after + PLAY_SLACK);
     }
 }

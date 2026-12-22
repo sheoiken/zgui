@@ -48,6 +48,8 @@ pub struct ContentCache {
     vector_layers: VectorLayerCache,
     /// What is attached to each replaced node.
     images: FxHashMap<ReplacedId, Content>,
+    /// The picture filling the text of each node that has one.
+    text_images: FxHashMap<ReplacedId, zgui_scene::Bitmap>,
     /// How many times each replaced node's attachment has changed.
     ///
     /// Read into the paint record's signature, so a record kept across frames notices new pixels
@@ -86,6 +88,7 @@ impl ContentCache {
             vector_masks: VectorMaskCache::default(),
             vector_layers: VectorLayerCache::default(),
             images: FxHashMap::default(),
+            text_images: FxHashMap::default(),
             image_revisions: FxHashMap::default(),
             image_hits: Cell::new(0),
             image_failures: RefCell::new(rustc_hash::FxHashSet::default()),
@@ -439,6 +442,14 @@ impl ContentCache {
         self.note_image_change(id);
     }
 
+    /// Fills the text of a node with `bitmap`, or with its colour again.
+    pub fn set_text_image(&mut self, id: ReplacedId, bitmap: Option<zgui_scene::Bitmap>) {
+        match bitmap {
+            Some(bitmap) => self.text_images.insert(id, bitmap),
+            None => self.text_images.remove(&id),
+        };
+    }
+
     /// Detaches whatever was attached to a replaced node.
     pub fn remove_image(&mut self, id: ReplacedId) {
         self.images.remove(&id);
@@ -519,6 +530,7 @@ impl ContentCache {
             shaped,
             raster,
             images: &self.images,
+            text_images: &self.text_images,
             image_revisions: &self.image_revisions,
             image_hits: &self.image_hits,
             image_failures: &self.image_failures,
@@ -616,6 +628,8 @@ pub struct FrameContent<'a> {
     raster: &'a dyn GlyphRaster,
     /// What is attached to each replaced node.
     images: &'a FxHashMap<ReplacedId, Content>,
+    /// The picture filling each node's text.
+    text_images: &'a FxHashMap<ReplacedId, zgui_scene::Bitmap>,
     /// How many times each replaced node's attachment has changed.
     image_revisions: &'a FxHashMap<ReplacedId, u64>,
     /// Where a resolved picture is counted, so that a budget can tell a cache nothing draws from
@@ -757,6 +771,10 @@ impl ResourceOwner for TileOwner<'_> {
 }
 
 impl ReplacedSource for FrameContent<'_> {
+    fn text_image(&self, id: ReplacedId) -> Option<zgui_scene::Bitmap> {
+        self.text_images.get(&id).cloned()
+    }
+
     fn revision(&self, id: ReplacedId) -> u64 {
         self.image_revisions.get(&id).copied().unwrap_or(0)
     }

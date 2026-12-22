@@ -131,6 +131,20 @@ pub fn paint(table: &PaintTable, id: PaintId) -> Option<String> {
             transform.index(),
             if *repeating { " repeating" } else { "" }
         ),
+        Paint::Bitmap {
+            bitmap,
+            destination,
+        } => format!(
+            "bitmap {}x{} dest={}",
+            bitmap.width,
+            bitmap.height,
+            rect([
+                destination.origin.x.0,
+                destination.origin.y.0,
+                destination.size.width.0,
+                destination.size.height.0,
+            ]),
+        ),
         Paint::Sides(colors) => format!("sides [{}]", colors.map(color).join(", ")),
     })
 }

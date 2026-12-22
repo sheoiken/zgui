@@ -23,6 +23,6 @@ pub mod text;
 mod tests;
 
 pub use crate::paint::reference::{PaintKind, PaintRef};
-pub use crate::paint::source::{GradientKind, Paint};
+pub use crate::paint::source::{Bitmap, GradientKind, Paint};
 pub use crate::paint::table::{PaintEntry, PaintOwner, PaintRewrite, PaintRole, PaintTable};
 pub use crate::paint::text::{TextPaint, TextPaintTable};

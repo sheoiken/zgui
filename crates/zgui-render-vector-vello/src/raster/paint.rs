@@ -2,7 +2,8 @@
 
 use peniko::{Brush, Color as PenikoColor, ColorStop, Extend, Gradient};
 use zgui_color::{Color, ColorSpace, Interpolation, densify};
-use zgui_scene::{GradientKind, Paint, PaintRef, PaintTable};
+use zgui_geom::{Device, DevicePx, Rect};
+use zgui_scene::{Bitmap, GradientKind, Paint, PaintRef, PaintTable};
 
 /// A brush, and the transform its ramp is measured in when it needs one.
 pub struct Painted {
@@ -56,6 +57,10 @@ pub fn of(reference: PaintRef, paints: &PaintTable) -> Option<Painted> {
             })
         }
         Paint::Image { .. } => None,
+        Paint::Bitmap {
+            bitmap,
+            destination,
+        } => Some(picture(bitmap, *destination)),
         // Only a border stroke has one colour per side, and a path has no sides.
         Paint::Sides(_) => entry.flat_color().map(|color| Painted {
             brush: Brush::Solid(solid(color)),
@@ -117,6 +122,30 @@ fn shape(kind: GradientKind) -> (Gradient, Option<kurbo::Affine>) {
             ),
             None,
         ),
+    }
+}
+
+/// A brush sampling `bitmap`, stretched over `destination`.
+fn picture(bitmap: &Bitmap, destination: Rect<DevicePx, Device>) -> Painted {
+    let (width, height) = (bitmap.width.max(1), bitmap.height.max(1));
+    let transform = kurbo::Affine::translate((
+        f64::from(destination.origin.x.0),
+        f64::from(destination.origin.y.0),
+    )) * kurbo::Affine::scale_non_uniform(
+        f64::from(destination.size.width.0) / f64::from(width),
+        f64::from(destination.size.height.0) / f64::from(height),
+    );
+    // A stable blob id keeps the rasteriser from uploading the same texels twice.
+    let data = peniko::ImageData {
+        data: peniko::Blob::from_raw_parts(bitmap.texels.clone(), bitmap.id),
+        format: peniko::ImageFormat::Rgba8,
+        alpha_type: peniko::ImageAlphaType::AlphaPremultiplied,
+        width,
+        height,
+    };
+    Painted {
+        brush: Brush::Image(peniko::ImageBrush::new(data)),
+        transform: Some(transform),
     }
 }
 

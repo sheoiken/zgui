@@ -90,6 +90,7 @@ pub mod replaced;
 mod scrollbars;
 pub mod selection;
 pub mod text;
+mod text_images;
 pub mod timer;
 pub mod wake;
 pub mod window;

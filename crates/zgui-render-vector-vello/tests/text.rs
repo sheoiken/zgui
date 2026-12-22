@@ -198,7 +198,11 @@ fn scene_of(text: &str, drawn: Drawn) -> Scene {
             // because a line box belongs to an anonymous box below whatever declared it. This is
             // that walk's answer, handed in directly.
             zgui_paint::emit::text::Inherited {
-                text_fill: lowered.text_fill.as_ref(),
+                text_fill: lowered
+                    .text_fill
+                    .clone()
+                    .map(zgui_paint::walk::fill::TextFill::Ramp)
+                    .as_ref(),
                 decorations: &[],
                 inline: &[],
             },

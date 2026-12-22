@@ -111,6 +111,7 @@ pub use crate::id::{
 };
 pub use crate::ops::PaintOp;
 pub use crate::order::BoundsTree;
+pub use crate::paint::Bitmap;
 pub use crate::paint::{
     GradientKind, Paint, PaintEntry, PaintKind, PaintOwner, PaintRef, PaintRewrite, PaintRole,
     PaintTable, TextPaint, TextPaintTable,

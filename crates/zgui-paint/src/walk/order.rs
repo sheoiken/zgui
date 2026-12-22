@@ -42,6 +42,11 @@ pub trait ReplacedSource {
     fn revision(&self, _id: zgui_dom::host::ReplacedId) -> u64 {
         0
     }
+
+    /// The picture that fills the text of the node `id` names, if one does.
+    fn text_image(&self, _id: zgui_dom::host::ReplacedId) -> Option<zgui_scene::Bitmap> {
+        None
+    }
 }
 
 /// A replaced-content source with nothing in it.
@@ -75,7 +80,7 @@ pub struct Emission<'a> {
     /// A ramp rather than the fragment's own style's, for the reason the decorations are a list:
     /// `background-image` does not inherit, and a line box belongs to an anonymous box generated
     /// below whatever declared it.
-    pub text_fill: Option<&'a crate::lower::background::GradientSpec>,
+    pub text_fill: Option<&'a crate::walk::fill::TextFill>,
     /// The parts of nested inline boxes a line paints, in tree order.
     ///
     /// Empty for every fragment that is not a line with [`FragmentFlags::INLINE_EFFECTS`]. Their

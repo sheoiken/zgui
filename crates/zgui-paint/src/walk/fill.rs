@@ -18,11 +18,21 @@
 //! which is what `background-clip: text` does in a browser.
 
 use zgui_css::ComputedStyle;
+use zgui_scene::Bitmap;
 
 use crate::lower::background::GradientSpec;
 use crate::walk::decorate::interrupts_propagation;
 
-/// The ramp painting text as the walk descends.
+/// What paints the letters in place of `color`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TextFill {
+    /// A ramp across the line.
+    Ramp(GradientSpec),
+    /// A picture covering the line.
+    Picture(Bitmap),
+}
+
+/// The fill painting text as the walk descends.
 ///
 /// A stack with a *floor*, exactly as the decoration list is: entering a box that interrupts
 /// propagation raises the floor, hiding what ancestors contributed without discarding it, and
@@ -30,7 +40,7 @@ use crate::walk::decorate::interrupts_propagation;
 #[derive(Debug, Default)]
 pub struct TextFills {
     /// Every ramp contributed by a box still on the walk, outermost first.
-    contributed: Vec<GradientSpec>,
+    contributed: Vec<TextFill>,
     /// The index the visible list starts at.
     floor: usize,
     /// What to restore on the way out: the length and the floor as they were on the way in.
@@ -44,14 +54,12 @@ impl TextFills {
     }
 
     /// Enters a box, contributing whatever ramp it asked to paint its text with.
-    pub fn enter(&mut self, style: &ComputedStyle, fill: Option<&GradientSpec>) {
+    pub fn enter(&mut self, style: &ComputedStyle, fill: Option<TextFill>) {
         self.frames.push((self.contributed.len(), self.floor));
         if interrupts_propagation(style) {
             self.floor = self.contributed.len();
         }
-        if let Some(spec) = fill {
-            self.contributed.push(spec.clone());
-        }
+        self.contributed.extend(fill);
     }
 
     /// Forgets every box entered, and keeps the allocations.
@@ -80,7 +88,7 @@ impl TextFills {
     ///
     /// Innermost, not outermost: a heading inside a gradient section paints its own text with its
     /// own ramp, the same way a nested `color` wins.
-    pub fn in_force(&self) -> Option<&GradientSpec> {
+    pub fn in_force(&self) -> Option<&TextFill> {
         self.contributed.get(self.floor..)?.last()
     }
 }
@@ -90,11 +98,12 @@ impl TextFills {
 /// The ramp comes from a box *above* the fragment, so nothing in the fragment's own record moves
 /// when it changes: without this, editing the gradient on a heading replays every line inside it
 /// exactly as it was.
-pub fn signature(fill: Option<&GradientSpec>) -> u64 {
+pub fn signature(fill: Option<&TextFill>) -> u64 {
     let mut hash = zgui_scene::ContentHash::new();
     match fill {
         None => hash = hash.u32(0),
-        Some(spec) => {
+        Some(TextFill::Picture(bitmap)) => hash = hash.u32(2).u64(bitmap.id),
+        Some(TextFill::Ramp(spec)) => {
             hash = hash.u32(1).u32(spec.stops.len() as u32);
             hash = hash.u32(u32::from(spec.repeating));
             for stop in &spec.stops {

@@ -947,7 +947,7 @@ fn push_paint(tables: &mut Tables, paint: Option<&Paint>) {
                 pad1: 0,
             }
         }
-        Paint::Image { .. } => GpuPaint {
+        Paint::Image { .. } | Paint::Bitmap { .. } => GpuPaint {
             kind: kind::IMAGE,
             ..GpuPaint::default()
         },
