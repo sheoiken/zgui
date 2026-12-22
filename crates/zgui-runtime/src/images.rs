@@ -44,6 +44,7 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use zgui_dom::host::replaced::{Intrinsic, ReplacedId};
@@ -152,22 +153,52 @@ const STANDALONE_LONG_EDGE: u32 = 512;
 
 /// One finished decode: the texels, and their levels of detail when the variant is large.
 struct DecodedVariant {
-    /// The texels at the variant's own size.
+    /// The texels at the variant's own size; the first frame of an animation.
     decoded: zgui_image::Decoded,
     /// Levels of detail below them; empty for a variant small enough to share an atlas page.
     mips: Vec<zgui_image::Decoded>,
+    /// Every frame of an animation; empty for a still.
+    frames: Vec<zgui_image::Frame>,
 }
 
 impl DecodedVariant {
     /// How many decoded bytes this holds, levels included.
     fn held_bytes(&self) -> u64 {
+        // The first frame shares its texels with `decoded`, so it is counted once.
         self.decoded.texels.len() as u64
             + self
                 .mips
                 .iter()
+                .chain(self.frames.iter().skip(1).map(|frame| &frame.picture))
                 .map(|level| level.texels.len() as u64)
                 .sum::<u64>()
     }
+
+    /// The frame an animation shows at `now` on the clock every animation shares, and how long
+    /// it goes on showing it. `None` for a still.
+    ///
+    /// Copies of one picture therefore stay in step, whenever each of them appeared.
+    fn frame_at(&self, now: Duration) -> Option<(usize, Duration)> {
+        let length: Duration = self.frames.iter().map(|frame| frame.delay).sum();
+        if length.is_zero() {
+            return None;
+        }
+        let mut into = Duration::from_nanos((now.as_nanos() % length.as_nanos()) as u64);
+        for (index, frame) in self.frames.iter().enumerate() {
+            match frame.delay.checked_sub(into) {
+                Some(left) if !left.is_zero() => return Some((index, left)),
+                _ => into = into.saturating_sub(frame.delay),
+            }
+        }
+        None
+    }
+}
+
+/// The atlas handle of frame `index` of the variant under `handle`.
+///
+/// Variant handles count up from one, so the frame's place above bit forty never meets one.
+fn frame_handle(handle: u64, index: usize) -> u64 {
+    handle | (index as u64) << 40
 }
 
 /// Texels below this threshold keep their host copy after the tile is resident.
@@ -203,6 +234,16 @@ struct Variant {
 }
 
 impl Variant {
+    /// Every atlas handle this variant may have a tile under.
+    fn handles(&self) -> impl Iterator<Item = u64> + use<> {
+        let handle = self.handle;
+        let frames = match &self.state {
+            VariantState::Ready(decoded) => decoded.frames.len(),
+            _ => 0,
+        };
+        (0..frames.max(1)).map(move |index| frame_handle(handle, index))
+    }
+
     /// How many decoded bytes this variant holds.
     fn held_bytes(&self) -> u64 {
         match &self.state {
@@ -236,6 +277,8 @@ struct Entry {
     demanded: Option<u32>,
     /// The nodes currently showing this source.
     nodes: FxHashSet<NodeKey>,
+    /// The frame of the attached variant that is on the nodes; zero for a still.
+    shown: usize,
     /// Whether some of `nodes` still have to be attached to the best variant.
     attach_owed: bool,
     /// When the last node left, from the loader's clock; meaningful while `nodes` is empty.
@@ -255,6 +298,7 @@ impl Entry {
             active: None,
             demanded: None,
             nodes: FxHashSet::default(),
+            shown: 0,
             attach_owed: false,
             orphaned_at: 0,
         }
@@ -585,6 +629,16 @@ impl ImageLoader {
             for &node in &entry.nodes {
                 let id = ReplacedId::new(node);
                 match &variant.state {
+                    VariantState::Ready(ready) if !ready.frames.is_empty() => {
+                        attach_frame(
+                            content,
+                            id,
+                            variant.handle,
+                            ready,
+                            entry.shown,
+                            entry.intrinsic,
+                        );
+                    }
                     VariantState::Ready(ready) => {
                         let mips = ready
                             .mips
@@ -647,6 +701,10 @@ impl ImageLoader {
                 let VariantState::Ready(ready) = &variant.state else {
                     continue;
                 };
+                // An animation keeps every frame: the next one is wanted within moments.
+                if !ready.frames.is_empty() {
+                    continue;
+                }
                 let size = ready.decoded.size;
                 variant.state = VariantState::Uploaded { size };
                 freed += held;
@@ -690,6 +748,11 @@ impl ImageLoader {
             let Some(variant) = entry.variants.get_mut(&active) else {
                 continue;
             };
+            if matches!(&variant.state, VariantState::Ready(ready) if !ready.frames.is_empty()) {
+                entry.attach_owed = true;
+                *kicked += 1;
+                continue;
+            }
             if matches!(variant.state, VariantState::Uploaded { .. }) {
                 variant.state = VariantState::Pending;
                 entry.attach_owed = true;
@@ -698,6 +761,56 @@ impl ImageLoader {
             }
         }
         self.kicked != kicked_before
+    }
+
+    /// Puts the frame each animation shows at `now` on its nodes.
+    ///
+    /// Only an animation with a node that `visible` admits moves or asks to be woken, so one that
+    /// is scrolled away costs nothing and catches up in the frame that brings it back. The visible
+    /// nodes whose picture changed are pushed to `changed`, which the caller has to damage.
+    ///
+    /// Returns how long it is until the next visible picture changes.
+    pub(crate) fn play(
+        &mut self,
+        now: Duration,
+        content: &mut ContentCache,
+        visible: impl Fn(NodeKey) -> bool,
+        changed: &mut Vec<NodeKey>,
+    ) -> Option<Duration> {
+        let mut next: Option<Duration> = None;
+        for entry in self.entries.values_mut() {
+            let Some(variant) = entry.active.and_then(|class| entry.variants.get(&class)) else {
+                continue;
+            };
+            let VariantState::Ready(ready) = &variant.state else {
+                continue;
+            };
+            let Some((index, left)) = ready.frame_at(now) else {
+                continue;
+            };
+            if !entry.nodes.iter().any(|&node| visible(node)) {
+                continue;
+            }
+            next = Some(next.map_or(left, |next| next.min(left)));
+            if index == entry.shown {
+                continue;
+            }
+            entry.shown = index;
+            for &node in &entry.nodes {
+                attach_frame(
+                    content,
+                    ReplacedId::new(node),
+                    variant.handle,
+                    ready,
+                    index,
+                    entry.intrinsic,
+                );
+                if visible(node) {
+                    changed.push(node);
+                }
+            }
+        }
+        next
     }
 
     /// Forgets the nodes that are gone, and the entries nothing shows any more.
@@ -740,8 +853,8 @@ impl ImageLoader {
                         && content.image_tile_resident(variant.handle))
             });
             if !worth_keeping {
-                for variant in entry.variants.values() {
-                    content.remove_shared_tile(variant.handle);
+                for handle in entry.variants.values().flat_map(Variant::handles) {
+                    content.remove_shared_tile(handle);
                 }
             }
             worth_keeping
@@ -787,7 +900,9 @@ impl ImageLoader {
                     return true;
                 }
                 freed += held;
-                content.remove_shared_tile(variant.handle);
+                for handle in variant.handles() {
+                    content.remove_shared_tile(handle);
+                }
                 false
             });
         }
@@ -805,8 +920,8 @@ impl ImageLoader {
                 }
                 if let Some(entry) = self.entries.remove(&key) {
                     freed += entry.held_bytes();
-                    for variant in entry.variants.values() {
-                        content.remove_shared_tile(variant.handle);
+                    for handle in entry.variants.values().flat_map(Variant::handles) {
+                        content.remove_shared_tile(handle);
                     }
                 }
             }
@@ -822,8 +937,8 @@ impl ImageLoader {
     /// window with every cache empty".
     pub(crate) fn forget(&mut self, content: &mut ContentCache) {
         self.entries.retain(|_, entry| {
-            for variant in entry.variants.values() {
-                content.remove_shared_tile(variant.handle);
+            for handle in entry.variants.values().flat_map(Variant::handles) {
+                content.remove_shared_tile(handle);
             }
             if entry.nodes.is_empty() {
                 return false;
@@ -891,6 +1006,7 @@ impl ImageLoader {
                 state: VariantState::Ready(DecodedVariant {
                     decoded: decoded.clone(),
                     mips: Vec::new(),
+                    frames: Vec::new(),
                 }),
             },
         );
@@ -902,6 +1018,7 @@ impl ImageLoader {
             active: Some(class),
             demanded: Some(class),
             nodes: nodes.iter().copied().collect(),
+            shown: 0,
             attach_owed: false,
             orphaned_at: if nodes.is_empty() { self.clock } else { 0 },
         };
@@ -917,6 +1034,36 @@ impl ImageLoader {
         self.entries
             .get(&SourceKey::of(src))
             .is_some_and(|entry| entry.held_bytes() > 0)
+    }
+}
+
+/// Attaches frame `index` of an animation to `id`, or its last frame when a smaller decode
+/// replaced one that had more.
+fn attach_frame(
+    content: &mut ContentCache,
+    id: ReplacedId,
+    handle: u64,
+    ready: &DecodedVariant,
+    index: usize,
+    intrinsic: Option<Size<u32, Device>>,
+) {
+    let index = index.min(ready.frames.len().saturating_sub(1));
+    let picture = ready
+        .frames
+        .get(index)
+        .map_or(&ready.decoded, |frame| &frame.picture);
+    if content
+        .set_image_shared_mipped(
+            id,
+            frame_handle(handle, index),
+            picture.size,
+            intrinsic.unwrap_or(picture.size),
+            Arc::clone(&picture.texels),
+            Vec::new(),
+        )
+        .is_err()
+    {
+        debug_assert!(false, "a decode checked its own byte count");
     }
 }
 
@@ -1080,7 +1227,11 @@ fn kick_decode(key: SourceKey, class: Class, completed: DecodeQueue, limits: zgu
         } else {
             Vec::new()
         };
-        DecodedVariant { decoded, mips }
+        DecodedVariant {
+            decoded,
+            mips,
+            frames: Vec::new(),
+        }
     };
     if let SourceKey::Path(src) = &key
         && let Some(loader) = source_loader(src)
@@ -1111,13 +1262,20 @@ fn kick_decode(key: SourceKey, class: Class, completed: DecodeQueue, limits: zgu
         SourceKey::Path(path) => {
             let path = PathBuf::from(path);
             zgui_reactive::blocking(move || {
-                zgui_image::decode_file_scaled(&path, class, limits).map(with_levels)
+                let bytes = std::fs::read(&path)?;
+                decode_variant(&bytes, class, limits).map_or_else(Err, |found| match found {
+                    Some(animation) => Ok(animation),
+                    None => zgui_image::decode_scaled(&bytes, class, limits).map(with_levels),
+                })
             })
         }
         SourceKey::Bytes(url) => {
             let bytes = zgui_image::bytes_for_url(url);
             zgui_reactive::blocking(move || match bytes {
-                Some(bytes) => zgui_image::decode_scaled(&bytes, class, limits).map(with_levels),
+                Some(bytes) => match decode_variant(&bytes, class, limits)? {
+                    Some(animation) => Ok(animation),
+                    None => zgui_image::decode_scaled(&bytes, class, limits).map(with_levels),
+                },
                 None => Err(dropped_handle()),
             })
         }
@@ -1128,6 +1286,20 @@ fn kick_decode(key: SourceKey, class: Class, completed: DecodeQueue, limits: zgu
             .borrow_mut()
             .push((key, Arrival::Variant(class, result)));
     });
+}
+
+/// The animation `bytes` holds, decoded for `class`, or `None` for a still.
+fn decode_variant(
+    bytes: &[u8],
+    class: Class,
+    limits: zgui_image::Limits,
+) -> Result<Option<DecodedVariant>, zgui_image::DecodeError> {
+    let frames = zgui_image::decode_frames(bytes, class, limits)?;
+    Ok(frames.first().map(|first| DecodedVariant {
+        decoded: first.picture.clone(),
+        mips: Vec::new(),
+        frames: frames.clone(),
+    }))
 }
 
 /// The error a `zgui-bytes:` URL resolves to once its handle is gone.
@@ -1152,6 +1324,7 @@ mod tests {
                     texels: Arc::new(vec![0; (long * 4) as usize]),
                 },
                 mips: Vec::new(),
+                frames: Vec::new(),
             }),
         }
     }

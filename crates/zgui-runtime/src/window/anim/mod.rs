@@ -108,6 +108,11 @@ impl Window {
     /// drawn correctly whenever it is shown again, but the phase they were on describes a rate the
     /// window was not running at, and an occlusion is not bounded by anything.
     pub(crate) fn pace_animations(&mut self, now: web_time::Instant) {
+        self.play_due = self
+            .play_after
+            .take()
+            .filter(|_| !(self.occluded || self.starved))
+            .map(|after| now + after);
         self.hold_due = self
             .hold_after
             .take()

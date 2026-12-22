@@ -23,7 +23,10 @@
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
+mod animated;
 mod fused;
+
+pub use crate::animated::{Frame, MAX_ANIMATION_BYTES, decode_frames};
 
 use std::path::Path;
 use std::sync::Arc;
@@ -76,7 +79,8 @@ pub enum DecodeError {
 
 /// Decodes `bytes` into the framework's pixel format, downscaling to fit `limits`.
 ///
-/// The format is sniffed from the bytes; a GIF decodes to its first frame.
+/// The format is sniffed from the bytes; an animation decodes to its first frame, and
+/// [`decode_frames`] gives all of them.
 ///
 /// # Errors
 ///

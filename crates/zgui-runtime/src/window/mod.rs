@@ -18,6 +18,7 @@ pub mod frame;
 pub mod input;
 pub mod observe;
 mod plain_text;
+mod play;
 pub mod pointer_text;
 pub mod present;
 pub mod probe;
@@ -212,6 +213,11 @@ pub struct Window {
     /// They ask for no frame at every refresh, so this moment is the only thing that wakes the
     /// loop for them.
     hold_due: Option<Instant>,
+    /// How long after the start of the last frame an animated picture on screen changes. Set by
+    /// the play stage and turned into `play_due` when the frame paces its animations.
+    play_after: Option<std::time::Duration>,
+    /// The moment an animated picture on screen next changes.
+    play_due: Option<Instant>,
     /// The display list.
     scene: Scene,
     /// The paint stage's state between frames.
@@ -769,6 +775,8 @@ impl Window {
             animation: crate::window::anim::cadence::AnimationCadence::parked(),
             hold_after: None,
             hold_due: None,
+            play_after: None,
+            play_due: None,
             scene: Scene::new(),
             painter: Painter::new(),
             verify_replays: zgui_layout::invariants::enabled(),

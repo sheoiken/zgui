@@ -556,6 +556,10 @@ impl Window {
         mark("f.embed");
         self.sync_embeds(timestamp);
 
+        // After layout, which decides what is on screen, and before the paint that shows it.
+        mark("f.play");
+        self.play_images(timestamp);
+
         self.binding.before_paint(timestamp);
         mark("f.paint");
         let paint_start = Instant::now();
@@ -783,6 +787,8 @@ impl Window {
         // The next step boundary of the stepped animations, excluded on a hidden or starved
         // surface for the reason the blink is.
         let hold = self.hold_due.filter(|_| !(self.occluded || self.starved));
+        // The next change of an animated picture on screen.
+        let play = self.play_due.filter(|_| !(self.occluded || self.starved));
         // A frame being held back owes a moment of its own, and it is the only source that owes one
         // for a frame that has already been asked for. Without it a window whose whole reason to
         // draw is the input it has already queued is held and never woken again.
@@ -804,6 +810,7 @@ impl Window {
             resize,
             blink,
             hold,
+            play,
             held,
             retry,
             fade,
