@@ -1650,8 +1650,15 @@ impl Window {
     fn paint_and_draw(&mut self) -> FrameOutcome {
         use zgui_profile::latency::mark;
         let vector_before = self.renderer.vector_status();
-        let size = self.surface.size();
-        let viewport = Size::new(size.width.0 as i32, size.height.0 as i32);
+        // The extent the renderer was configured for. The platform's size can move on during a
+        // frame, and a scroll shift cut to it would copy from outside the composed target.
+        let viewport = self.renderer.target().map_or_else(
+            || {
+                let size = self.surface.size();
+                Size::new(size.width.0 as i32, size.height.0 as i32)
+            },
+            |target| target.size,
+        );
         // A built rasteriser takes a shape the mask route declines at no setup cost, so the mask
         // route may decline a shape that changes every frame. A cold one would be built by it.
         self.content

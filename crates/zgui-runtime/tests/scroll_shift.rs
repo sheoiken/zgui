@@ -15,7 +15,7 @@
 
 mod support;
 
-use zgui_geom::{Css, CssPx, Point};
+use zgui_geom::{Css, CssPx, Device, DevicePx, Point, Size};
 use zgui_platform::SurfaceEvent;
 use zgui_testkit_scene::counters::Recording;
 use zgui_vocab::{Modifiers, ScrollDelta, ScrollPhase, Timestamp, WheelEvent};
@@ -304,5 +304,37 @@ fn the_port_moved_is_where_the_list_stands() {
     assert!(
         shift.port.size.height <= 200 && shift.port.size.width <= 300,
         "the port cannot reach past the list: {shift:?}",
+    );
+}
+
+/// A window can grow on the platform's side before the renderer is configured for it. The shift
+/// moves pixels the renderer holds, so it stays inside the configured extent.
+#[test]
+fn a_shift_stays_inside_the_extent_the_renderer_was_configured_for() {
+    let _recording = Recording::begin();
+    let mut harness = listing(200, "", false, true, "");
+    harness.settle(16);
+    let small = Size::<DevicePx, Device>::new(DevicePx(200.0), DevicePx(150.0));
+    let surface = harness.platform().offscreens()[0].clone();
+    surface.resize(small);
+    harness.deliver_to_first(SurfaceEvent::Resized(small));
+    harness.advance(std::time::Duration::from_millis(100));
+    harness.settle(16);
+
+    surface.resize(Size::new(DevicePx(400.0), DevicePx(300.0)));
+    wheel(&mut harness, 3.0);
+
+    let window = harness.app().windows().first().expect("a window");
+    let renderer = window
+        .renderer()
+        .as_any()
+        .and_then(|any| any.downcast_ref::<zgui_testkit_scene::CaptureRenderer>())
+        .expect("the capture renderer");
+    let target = renderer.target().expect("configured").size;
+    let port = renderer.last_shift().expect("the scroll shifted").port;
+    assert!(
+        port.origin.x + port.size.width <= target.width
+            && port.origin.y + port.size.height <= target.height,
+        "the shift covers {port:?} of a renderer configured for {target:?}",
     );
 }
